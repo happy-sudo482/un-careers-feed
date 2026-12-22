@@ -8,6 +8,7 @@ import http.cookiejar
 import json
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -29,13 +30,21 @@ def get(url, body=None, headers=None, tries=2):
     if body is not None:
         data = json.dumps(body).encode()
         h["Content-Type"] = "application/json"
-    for n in range(tries):
+    n = slow = 0
+    while True:
         try:
             req = urllib.request.Request(url, data=data, headers=h)
             with opener.open(req, timeout=20) as r:
                 return r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            if e.code != 429 or slow >= 4:
+                raise
+            slow += 1  # the site asks us to slow down: wait as long as it says
+            wait = e.headers.get("Retry-After") or ""
+            time.sleep(min(int(wait) if wait.isdigit() else 30, 120))
         except Exception:
-            if n == tries - 1:
+            n += 1
+            if n >= tries:
                 raise
             time.sleep(3)
 
@@ -48,9 +57,9 @@ def text(s):
     return re.sub(r"\s*\n\s*", "\n", s).strip()
 
 
-def details(posts, load, notes):
+def details(posts, load, notes, workers=3, pause=0.3, limit=LIMIT):
     """Copy the text of each new post; reuse text copied on earlier days."""
-    end = time.time() + LIMIT
+    end = time.time() + limit
 
     def one(p):
         known = OLD.get(p["id"])
@@ -67,9 +76,9 @@ def details(posts, load, notes):
             load(p)
         except Exception as e:
             notes.append(f"{p['id']}: {e}")
-        time.sleep(0.3)
+        time.sleep(pause)
 
-    with ThreadPoolExecutor(3) as pool:
+    with ThreadPoolExecutor(workers) as pool:
         list(pool.map(one, posts))
     return posts
 
@@ -103,7 +112,7 @@ def workday(agency, tenant, site, notes):
         p["posted"] = i.get("startDate") or ""
         p["location"] = i.get("location") or p["location"]
         p["contract"] = i.get("timeType") or ""
-    return details(posts, load, notes), total
+    return details(posts, load, notes, 1, 4, 1200), total
 
 
 def oracle(agency, host, site, notes):
@@ -207,8 +216,9 @@ def ifad(notes):
         link = re.search(r"https://unvacancies\.org/jobs/[^<\"'\s]+", it)
         t = re.search(r"(?s)<title[^>]*>(.*?)</title>", it)
         if link:
-            slug = link[0].rsplit("/", 1)[-1]
-            posts.append({"id": f"IFAD-{slug}", "agency": "IFAD", "url": link[0],
+            slug = link[0].split("?")[0].rsplit("/", 1)[-1]
+            posts.append({"id": f"IFAD-{slug}", "agency": "IFAD",
+                          "url": link[0].split("?")[0],
                           "title": text(re.sub(r"<!\[CDATA\[|\]\]>", "", t[1])) if t else ""})
 
     def load(p):
