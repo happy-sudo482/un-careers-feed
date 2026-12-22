@@ -1,0 +1,26 @@
+name: Fetch agency jobs
+
+on:
+  schedule:
+    - cron: "41 3 * * *"   # every day at 03:41 UTC (04:41 in Rome, winter time)
+  workflow_dispatch:        # lets you run it by hand from the Actions tab
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch jobs
+        run: python3 fetch_agencies.py
+      - name: Save the file if it changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898732+github-actions[bot]@users.noreply.github.com"
+          git add agencies.json
+          git diff --cached --quiet || git commit -m "Update agency jobs"
+          git pull --rebase
+          git push
