@@ -8,6 +8,7 @@ import http.cookiejar
 import json
 import re
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -23,7 +24,7 @@ LIMIT = 420  # seconds allowed for each agency
 OLD = {}  # posts already copied on earlier days, by id
 
 
-def get(url, body=None, headers=None, tries=2):
+def get(url, body=None, headers=None, tries=2, patience=4):
     h = {"User-Agent": UA, "Accept": "*/*", "Accept-Language": "en"}
     h.update(headers or {})
     data = None
@@ -37,7 +38,7 @@ def get(url, body=None, headers=None, tries=2):
             with opener.open(req, timeout=20) as r:
                 return r.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
-            if e.code != 429 or slow >= 4:
+            if e.code != 429 or slow >= patience:
                 raise
             slow += 1  # the site asks us to slow down: wait as long as it says
             wait = e.headers.get("Retry-After") or ""
@@ -83,6 +84,17 @@ def details(posts, load, notes, workers=3, pause=0.3, limit=LIMIT):
     return posts
 
 
+def slug(s):
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", s).strip("-")
+
+
+def vacancy_page(url):
+    page = get(url)
+    m = re.search(r"(?is)<main\b.*?</main>", page)
+    return text(m[0] if m else page)
+
+
 def workday(agency, tenant, site, notes):
     base = f"https://{tenant}.wd3.myworkdayjobs.com"
     api = f"{base}/wday/cxs/{tenant}/{site}"
@@ -105,14 +117,42 @@ def workday(agency, tenant, site, notes):
                 posts[-1]["id"] = f"{agency}-{path.rsplit('_', 1)[-1]}"
         offset += 20
 
+    # These sites give only a few full texts a day. Ask until they say stop,
+    # then use the page of the public unvacancies.org list, when there is one.
+    feed = set(re.findall(r"https://unvacancies\.org/jobs/([^<\"'?\s]+)",
+                          get(f"https://unvacancies.org/feed.xml?organization={tenant}")))
+    state = {"stop": False}
+    local = re.compile(r"\bG?S-?\d|\bG-?\d|\bNO[A-D]\b|\bSC\b|\bSC-?\d|Assistant$|Driver")
+    posts.sort(key=lambda p: bool(local.search(p["title"] + " " + " ".join(map(str, p["extra"])))))
+
     def load(p):
-        i = json.loads(get(api + p.pop("_path")))["jobPostingInfo"]
+        path = p.pop("_path")
+        i = None
+        if not state["stop"]:
+            try:
+                i = json.loads(get(api + path, patience=0))["jobPostingInfo"]
+            except urllib.error.HTTPError as e:
+                if e.code != 429:
+                    raise
+                state["stop"] = True
+        if i is None:
+            num = re.search(r"JR(\d+)", path)
+            want = slug(p["title"])
+            page = next((f for f in feed if num and f.endswith("-R" + num[1])), None)
+            page = page or next((f for f in feed if f.rsplit("-", 1)[0].strip("-") == want), None)
+            if not page and agency == "UNHCR" and num:
+                page = f"{want}-R{num[1]}"
+            if not page:
+                raise RuntimeError("text not available today")
+            p["text"] = vacancy_page("https://unvacancies.org/jobs/" + page)
+            p["text_from"] = "https://unvacancies.org/jobs/" + page
+            return
         p["text"] = text(i.get("jobDescription"))
         p["deadline"] = i.get("endDate") or ""
         p["posted"] = i.get("startDate") or ""
         p["location"] = i.get("location") or p["location"]
         p["contract"] = i.get("timeType") or ""
-    return details(posts, load, notes, 1, 4, 1200), total
+    return details(posts, load, notes, 1, 1, 600), total
 
 
 def oracle(agency, host, site, notes):
@@ -222,9 +262,7 @@ def ifad(notes):
                           "title": text(re.sub(r"<!\[CDATA\[|\]\]>", "", t[1])) if t else ""})
 
     def load(p):
-        page = get(p["url"])
-        m = re.search(r"(?is)<main\b.*?</main>", page)
-        p["text"] = text(m[0] if m else page)
+        p["text"] = vacancy_page(p["url"])
     return details(posts, load, notes), len(posts)
 
 
