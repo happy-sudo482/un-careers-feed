@@ -128,8 +128,8 @@ def unicef(notes):
     return details(posts, load, notes, 1, 0.5, 1200), len(urls)
 
 
-def unops(notes):
-    base = "https://careers.unops.org/careersmarketplace"
+def avature(agency, base, notes):
+    """UNOPS and the Council of Europe."""
     posts, seen, offset, end = [], set(), 0, time.time() + 300
     while time.time() < end:
         page = get(f"{base}/SearchJobs/?jobRecordsPerPage=6&jobOffset={offset}")
@@ -137,7 +137,7 @@ def unops(notes):
         for name, n in new:
             if n not in seen:
                 seen.add(n)
-                posts.append({"id": f"UNOPS-{n}", "agency": "UNOPS", "url": f"{base}/JobDetail/{name}/{n}",
+                posts.append({"id": f"{agency}-{n}", "agency": agency, "url": f"{base}/JobDetail/{name}/{n}",
                               "title": urllib.parse.unquote(name).replace("-", " ")})
         if not new:
             break
@@ -169,7 +169,7 @@ def public_items(codes, notes):
     """Posts of one organisation on the public list at unvacancies.org: {page: title}."""
     items = []
     for code in codes:
-        url = f"{LIST}/feed.xml?organization={urllib.parse.quote(code)}"
+        url = f"{LIST}/feed.xml?organization={urllib.parse.quote(code)}&organization_scope=all"
         items = re.findall(r"(?is)<(?:item|entry)\b.*?</(?:item|entry)>", get(url))
         orgs = {tuple(re.findall(r"(?is)<category[^>]*>(.*?)</category>", i))[:1] for i in items}
         if not items or len(orgs) == 1:
@@ -209,14 +209,18 @@ SOURCES = {
     "UNICEF": unicef,
     "WHO": lambda n: taleo("WHO", "careers.who.int", "ex", "101430233", 3, n),
     "IAEA": lambda n: taleo("IAEA", "iaea.taleo.net", "ex", "8105100373", 3, n),
-    "UNOPS": unops,
+    "UNOPS": lambda n: avature("UNOPS", "https://careers.unops.org/careersmarketplace", n),
+    "Council of Europe": lambda n: avature("Council of Europe", "https://talents.coe.int/en_GB/careersmarketplace", n),
     "CTBTO": ctbto,
 }
 PUBLIC = {"UNFCCC": ["unfccc"], "OPCW": ["opcw"], "UNESCO": ["unesco"], "ILO": ["ilo"], "ITU": ["itu"],
           "UNIDO": ["unido"], "WIPO": ["wipo"], "UNITAR": ["unitar"], "UNU": ["unu"], "UNICC": ["unicc"],
           "UN Tourism": ["unwto", "untourism"], "PAHO": ["paho"], "IMF": ["imf"], "UNV": ["unv"],
           "World Bank": ["wbg", "wb", "worldbank", "World Bank", "World Bank Group"],
-          "IMO": ["imo"], "UNAIDS": ["unaids"], "UNSSC": ["unssc"], "UNRISD": ["unrisd"]}
+          "IMO": ["imo"], "UNAIDS": ["unaids"], "UNSSC": ["unssc"], "UNRISD": ["unrisd"],
+          "ICAO": ["icao"], "OSCE": ["OSCE"], "ICRC": ["ICRC", "icrc"], "Norwegian Refugee Council": ["NRC", "nrc"],
+          "Danish Refugee Council": ["DRC"], "Save the Children": ["SCI"], "Oxfam": ["OXFAM", "oxfam"],
+          "International Rescue Committee": ["IRC", "irc"]}
 
 
 def main():
