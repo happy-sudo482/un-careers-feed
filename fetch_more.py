@@ -84,14 +84,29 @@ def taleo(agency, host, section, portal, code, notes):
 def unicef(notes):
     urls = sorted(set(re.findall(r"<loc>\s*(https://jobs\.unicef\.org/[^<]*/jobs/[^/<\s]+|https://jobs\.unicef\.org/jobs/[^/<\s]+)/?\s*</loc>",
                                  get("https://jobs.unicef.org/sitemap.xml"))))
-    # The site asks for 5 seconds between pages, so a run can end before the last
-    # posts: leave local posts for the end. Texts already copied are kept.
+    # The site shows about ten full posts a day, then empty pages. So read the
+    # text on the public list when it is there, and ask the site for the others
+    # until the first empty page. Texts already copied are kept.
+    flat = lambda s: re.sub(r"[^a-z0-9]", "", urllib.parse.unquote(s).lower())
+    pages = sorted(((flat(x.rsplit("-F-", 1)[0]), x) for x in public_items(["unicef"], notes)
+                    if "-F-" in x), key=lambda m: -len(m[0]))
+    state = {"stop": False}
     local = re.compile(r"-g-?s?-?\d|-no-?[1-4a-d]-|national", re.I)
     urls.sort(key=lambda u: bool(local.search(u)))
     posts = [{"id": "UNICEF-" + u.rsplit("/", 1)[-1][-90:], "agency": "UNICEF", "url": u,
               "title": u.rsplit("/", 1)[-1].replace("-", " ")} for u in urls]
 
     def load(p):
+        name = flat(p["url"].rsplit("/", 1)[-1])
+        x = next((x for start, x in pages if len(start) > 12 and name.startswith(start)), None)
+        x = x or next((x for _, x in pages if x.rsplit("-", 1)[-1] in name), None)
+        if x:
+            p["text"] = vacancy_page(f"{LIST}/jobs/{x}")
+            p["text_from"] = f"{LIST}/jobs/{x}"
+            return
+        if state["stop"]:
+            raise RuntimeError("text not available today")
+        time.sleep(5)  # the pause that the site asks for
         page = get(p["url"])
         for raw in re.findall(r"(?is)<script[^>]*ld\+json[^>]*>(.*?)</script>", page):
             try:
@@ -108,9 +123,9 @@ def unicef(notes):
         if len(p.get("text", "")) < 300:
             p["text"] = text(page)
         if len(p["text"]) < 300:
-            time.sleep(20)
-            raise RuntimeError(f"empty page ({len(page)} characters)")
-    return details(posts, load, notes, 1, 5, 1500), len(urls)
+            state["stop"] = True
+            raise RuntimeError("the site stopped showing posts for today")
+    return details(posts, load, notes, 1, 0.5, 1200), len(urls)
 
 
 def unops(notes):
@@ -150,8 +165,8 @@ def ctbto(notes):
     return posts, len(posts)
 
 
-def public_list(agency, codes, notes):
-    """Organisations read from the public list at unvacancies.org."""
+def public_items(codes, notes):
+    """Posts of one organisation on the public list at unvacancies.org: {page: title}."""
     items = []
     for code in codes:
         url = f"{LIST}/feed.xml?organization={urllib.parse.quote(code)}"
@@ -169,16 +184,22 @@ def public_list(agency, codes, notes):
                       == set(re.findall(r"(?is)<category[^>]*>(.*?)</category>", items[0])[:1])]
             time.sleep(0.5)
         notes.append("feed limited to the 50 newest, plus internships, consultancies, P-1 and P-2")
-    posts = {}
+    found = {}
     for it in items:
         m = re.search(r"https://unvacancies\.org/jobs/([^<\"'?\s]+)", it)
         if m:
-            posts[m[1]] = {"id": f"{agency}-{m[1][-90:]}", "agency": agency, "title": text(tag(it, "title")),
-                           "url": f"{LIST}/jobs/{m[1]}"}
+            found[m[1]] = text(tag(it, "title"))
+    return found
+
+
+def public_list(agency, codes, notes):
+    """Organisations read entirely from the public list."""
+    posts = [{"id": f"{agency}-{x[-90:]}", "agency": agency, "title": title, "url": f"{LIST}/jobs/{x}"}
+             for x, title in public_items(codes, notes).items()]
 
     def load(p):
         p["text"] = vacancy_page(p["url"])
-    return details(list(posts.values()), load, notes, 1, 0.5, 900), len(posts)
+    return details(posts, load, notes, 1, 0.5, 900), len(posts)
 
 
 SOURCES = {
