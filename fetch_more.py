@@ -64,7 +64,7 @@ def taleo(agency, host, section, portal, code, notes):
         p["id"] = f"{agency}-{p['_n']}"
 
     def load(p):
-        p["url"] = f"{base}/{section}/jobdetail.ftl?job={p.pop('_n')}&lang=en"
+        p["url"] = f"{base}/{section}/jobdetail.ftl?job={urllib.parse.quote(p.pop('_n'), safe='')}&lang=en"
         page = get(p["url"])
         m = re.search(r"(?s)fillList\('requisitionDescriptionInterface',\s*'descRequisition',\s*\[(.*?)\]\);", page)
         h = re.search(r"(?s)(?:id|name)=\"initialHistory\"[^>]*value=\"([^\"]*)\"", page)
@@ -84,6 +84,10 @@ def taleo(agency, host, section, portal, code, notes):
 def unicef(notes):
     urls = sorted(set(re.findall(r"<loc>\s*(https://jobs\.unicef\.org/[^<]*/jobs/[^/<\s]+|https://jobs\.unicef\.org/jobs/[^/<\s]+)/?\s*</loc>",
                                  get("https://jobs.unicef.org/sitemap.xml"))))
+    # The site asks for 5 seconds between pages, so a run can end before the last
+    # posts: leave local posts for the end. Texts already copied are kept.
+    local = re.compile(r"-g-?s?-?\d|-no-?[1-4a-d]-|national", re.I)
+    urls.sort(key=lambda u: bool(local.search(u)))
     posts = [{"id": "UNICEF-" + u.rsplit("/", 1)[-1][-90:], "agency": "UNICEF", "url": u,
               "title": u.rsplit("/", 1)[-1].replace("-", " ")} for u in urls]
 
@@ -103,7 +107,10 @@ def unicef(notes):
                     p["location"] = text(json.dumps(j.get("jobLocation"), ensure_ascii=False))[:300]
         if len(p.get("text", "")) < 300:
             p["text"] = text(page)
-    return details(posts, load, notes, 3, 0.5, 900), len(urls)
+        if len(p["text"]) < 300:
+            time.sleep(20)
+            raise RuntimeError(f"empty page ({len(page)} characters)")
+    return details(posts, load, notes, 1, 5, 1500), len(urls)
 
 
 def unops(notes):
